@@ -8,5 +8,4 @@ node_modules
 worker
 wrangler.jsonc
 README.md
-CNAME
 test
