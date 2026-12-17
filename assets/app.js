@@ -106,20 +106,25 @@ function updateLyrics(t) {
 // Plynulost má přednost: každý skok je krátké zaseknutí. Aplikace se proto učí, jak dlouho skok a puštění
 // na tomhle zařízení trvá, a když se srovnat nedaří, zkouší to čím dál méně často.
 const ctl = { lead: 1, gap: 3000, seekAt: -1e9, pending: null, holding: 0, fresh: false, rate: 1, okSince: 0, stallAt: 0, stalls: [],
-  quick: 0.3, wake: 0.015, woke: false, tries: 0, seen: [], rateAt: -1e9, rateBad: 0 };
+  quick: 0.3, wake: 0.015, woke: 0, tries: 0, seen: [], rateAt: -1e9, rateBad: 0 };
 const sec = () => performance.now();
+// Co se stránka o zařízení naučila, platí i příště: první start pak sedí napoprvé.
+let learned = {};
+try { learned = JSON.parse(localStorage.getItem('zarizeni')) || {}; } catch {}
+for (const k of ['quick', 'wake']) if (learned[k] >= 0 && learned[k] < 2) ctl[k] = learned[k];
+const learn = x => { Object.assign(learned, x); try { localStorage.setItem('zarizeni', JSON.stringify(learned)); } catch {} };
 
 function ctlStart(lead) { // právě se načítá nová skladba
   ctl.known = true;
   clearTimeout(ctl.holding);
-  Object.assign(ctl, { holding: 0, pending: { at: sec(), lead }, fresh: true, rate: 1, seekAt: sec(), stallAt: 0, okSince: 0, woke: false, seen: [], rateAt: -1e9 });
+  Object.assign(ctl, { holding: 0, pending: { at: sec(), lead }, fresh: true, rate: 1, seekAt: sec(), stallAt: 0, okSince: 0, woke: 0, seen: [], rateAt: -1e9 });
 }
 // Než se rychlost připojení změří na první písničce, odhadne se z toho, jak dlouho se načítal přehrávač.
-const firstLead = () => { if (!ctl.known) ctl.lead = Math.min(15, Math.max(1, ytLoadTook / 2000)); };
+const firstLead = () => { if (!ctl.known) { ctl.first = true; ctl.lead = Math.min(15, Math.max(1, Math.min(4, learned.first || 1), ytLoadTook / 2000)); } };
 function setRate(p, r) { if (ctl.rate !== r) { ctl.rate = r; ctl.rateAt = sec(); p.rate(r); } }
 function jump(p, t, lead, quick) {
   setRate(p, 1); p.seek(t + lead); if (quick) ctl.tries++; // síť má vlastní brzdu (gap)
-  ctl.seekAt = sec(); ctl.fresh = true; ctl.okSince = 0; ctl.woke = false; ctl.seen = [];
+  ctl.seekAt = sec(); ctl.fresh = true; ctl.okSince = 0; ctl.woke = 0; ctl.seen = [];
   ctl.pending = { at: sec(), lead, quick };
 }
 
@@ -151,28 +156,29 @@ function follow(p, tr, t) {
     const took = (n - ctl.pending.at) / 1000, need = took * 1.2 + 0.2;
     if (ctl.pending.quick) ctl.quick = took > ctl.quick ? Math.min(5, took * 1.15 + 0.1) : Math.max(0.2, (ctl.quick + took * 1.15 + 0.1) / 2);
     // Nahoru jen postupně: jeden výpadek nebo reklama ještě neznamená pomalou linku. Dolů rychle.
+    else if (ctl.first && took < 6) { learn({ first: need }); ctl.lead = Math.max(1.2, need / 2); } // úplně první start trvá déle než všechny další
     else if (took < 15) ctl.lead = need > ctl.lead ? Math.min(20, need, ctl.lead * 1.5 + 1) : Math.max(0.6, (ctl.lead + need) / 2);
-    ctl.pending = null;
+    ctl.pending = null; ctl.first = false;
   }
-  if (ctl.woke) { // o kolik se po podržení rozjelo pozdě (nebo brzy)
-    ctl.woke = false;
-    if (Math.abs(raw) < 2.5) ctl.wake = Math.min(2, Math.max(0, ctl.wake - raw * 0.8));
-  }
-
   // Hlášený čas umí na chvíli poskočit. Mimo první chvíli po skoku proto rozhoduje střed z posledních měření.
   ctl.seen = [...ctl.seen.slice(-4), raw];
   if (!ctl.fresh && ctl.seen.length < 3) return;
   const d = ctl.fresh ? raw : [...ctl.seen].sort((x, y) => x - y)[ctl.seen.length >> 1], off = Math.abs(d);
+  if (ctl.woke && n - ctl.woke > 1200 && ctl.seen.length > 4) { // o kolik se po podržení rozjelo pozdě (nebo brzy), až se to ustálí
+    ctl.woke = 0;
+    if (off < 1.5) { ctl.wake = Math.min(2, Math.max(0, ctl.wake - d * 0.8)); learn({ wake: ctl.wake, quick: ctl.quick }); }
+  }
+  const noRate = p.noRate || ctl.rateBad > 1;
   const wait = 1200 * 2 ** Math.min(ctl.tries, 5); // 1. skok hned, další nejdřív za 2,4 / 4,8 / … / 38 s
 
-  if (d > (ctl.fresh ? 0.06 + ctl.wake : 0.6) && d < Math.max(ctl.lead, ctl.quick) + 3 && (ctl.fresh || n - ctl.seekAt > wait)) { // napřed
+  if (d > (ctl.fresh ? 0.06 + ctl.wake : noRate ? 0.35 : 0.6) && d < Math.max(ctl.lead, ctl.quick) + 3 && (ctl.fresh || n - ctl.seekAt > wait)) { // napřed
     setRate(p, 1); p.hold(); ctl.seen = [];
     if (!ctl.fresh) { ctl.tries++; ctl.seekAt = n; }
     ctl.fresh = false;
-    ctl.holding = setTimeout(() => { ctl.holding = 0; ctl.woke = true; if (joined) p.resume(); }, Math.max(0, (d - ctl.wake) * 1000));
+    ctl.holding = setTimeout(() => { ctl.holding = 0; ctl.woke = sec(); if (joined) p.resume(); }, Math.max(0, (d - ctl.wake) * 1000));
     return;
   }
-  if (off > (ctl.rateBad > 1 ? 0.35 : 0.6)) { // pozadu nebo úplně mimo
+  if (off > (noRate ? 0.35 : 0.6)) { // pozadu nebo úplně mimo
     if (p.buffered(t + ctl.quick)) { if (n - ctl.seekAt > wait) return jump(p, t, ctl.quick, true); }
     else {
       if (n - ctl.seekAt > ctl.gap && left > ctl.lead + 3) { ctl.gap = Math.min(30000, ctl.gap * 1.5); return jump(p, t, ctl.lead, false); }
@@ -183,9 +189,9 @@ function follow(p, tr, t) {
   ctl.fresh = false;
 
   // Jemné dorovnání. Rychlost se nemění častěji než jednou za vteřinu a každá změna musí mít důvod.
-  if (n - ctl.rateAt < 1000) return;
+  if (n - ctl.rateAt < 1000 || ctl.woke) return;
   const to1 = off < 0.02 || (ctl.rate > 1) === (d > 0); // srovnáno, nebo už přetaženo na druhou stranu
-  if (ctl.rateBad > 1 || off > 3) setRate(p, 1);
+  if (noRate || off > 3) setRate(p, 1);
   else if (ctl.rate !== 1) { if (to1) setRate(p, 1); else if (off > 0.25) setRate(p, d > 0 ? 0.9 : 1.1); else if (off < 0.12) setRate(p, d > 0 ? 0.95 : 1.05); }
   else if (off > 0.04) setRate(p, off > 0.15 ? (d > 0 ? 0.9 : 1.1) : (d > 0 ? 0.95 : 1.05));
 }
@@ -220,9 +226,11 @@ function stopAudio() { if (cur) { audio.pause(); cur = null; clearTimeout(ctl.ho
 // ---------- YouTube ----------
 // Prohlížeče spustí video samy jen ztlumené -> spustíme ztlumené a zvuk zapneme, jakmile hraje.
 let yt = null, ytReady = false, ytMadeAt = 0, ytLoadTook = 0, ytId = null, ytLoadedAt = 0, ytPlayed = false, ytUnmutedAt = 0,
-  ytNeedsTap = false, ytLastPlay = 0, ytStuckSince = 0, ytRetries = 0, ytError = 0;
+  ytNeedsTap = false, ytSynced = false, ytLastPlay = 0, ytStuckSince = 0, ytRetries = 0, ytError = 0;
 const ytState = () => yt.getPlayerState();
 const ytPlayer = {
+  // Safari a všechny prohlížeče na iPhonu: každá změna rychlosti video na čtvrt vteřiny zastaví, dorovnávání by ho sekalo pořád dokola.
+  noRate: /Apple/.test(navigator.vendor),
   pos: () => yt.getCurrentTime(),
   playing: () => ytState() === YT.PlayerState.PLAYING,
   stalled: () => ytState() === YT.PlayerState.BUFFERING,
@@ -230,7 +238,7 @@ const ytPlayer = {
   buffered: x => x > yt.getCurrentTime() && x + 1 < yt.getVideoLoadedFraction() * yt.getDuration(),
   seek: x => yt.seekTo(x, true),
   rate: r => yt.setPlaybackRate(r),
-  hold: () => { yt.mute(); ytUnmutedAt = 0; yt.pauseVideo(); },
+  hold: () => yt.pauseVideo(),
   resume: () => yt.playVideo(),
 };
 let ytApiAt = 0;
@@ -259,7 +267,7 @@ function makeYt() {
 function loadVideo(tr, t) {
   firstLead();
   const lead = t < 3 && ctl.lead < 1.5 ? Math.min(ctl.lead, 0.8) : ctl.lead;
-  ytId = tr.id; ytPlayed = false; ytUnmutedAt = 0; ytStuckSince = 0; ytError = 0; ytLoadedAt = sec();
+  ytId = tr.id; ytPlayed = ytSynced = false; ytUnmutedAt = 0; ytStuckSince = 0; ytError = 0; ytLoadedAt = sec();
   ctlStart(lead); yt.mute(); yt.loadVideoById({ videoId: tr.id, startSeconds: Math.min(t + lead, tr.delka - 1) }); yt.setPlaybackRate(1);
 }
 function syncYt(tr, t) {
@@ -285,8 +293,10 @@ function syncYt(tr, t) {
   if (!playing && st !== YT.PlayerState.BUFFERING && !ctl.holding && n - ytLastPlay > 2000) { ytLastPlay = n; yt.playVideo(); }
   follow(ytPlayer, tr, t);
   // Zvuk až ve chvíli, kdy video hraje a sedí.
-  if (playing && !ctl.holding && !ytUnmutedAt && !ytNeedsTap && Math.abs(yt.getCurrentTime() - where().t) < 0.6) { yt.unMute(); yt.setVolume(100); ytUnmutedAt = n; }
+  if (playing && !ctl.holding && !ytUnmutedAt && !ytNeedsTap && Math.abs(yt.getCurrentTime() - where().t) < 0.6) { yt.unMute(); yt.setVolume(100); ytUnmutedAt = n; ytSynced = true; }
 }
+// Než se video srovná s ostatními, je přes něj obrázek, ať se nerozjíždí a nezastavuje před očima. Reklamu nezakrývá.
+const ytCover = () => ytReady && ytId && !ytSynced && !ytNeedsTap && (!!ctl.holding || ytState() === YT.PlayerState.PLAYING || sec() - ytLoadedAt < 2500);
 function stopYt() { if (ytId) { ytId = null; clearTimeout(ctl.holding); ctl.holding = 0; if (ytReady) yt.stopVideo(); } $('ythint').hidden = $('ytsound').hidden = true; }
 $('ytsound').onclick = () => { ytNeedsTap = false; ytUnmutedAt = sec(); yt.unMute(); yt.setVolume(100); yt.playVideo(); $('ytsound').hidden = true; };
 
@@ -298,10 +308,10 @@ function tick() {
   text('elapsed', fmt(t)); text('duration', fmt(tr.delka));
   $('bar').style.width = (t / tr.delka * 100) + '%';
   updateLyrics(t);
-  $('thumb').hidden = joined;
   if (joined) {
     if (isYt(tr)) { stopAudio(); syncYt(tr, t); } else { stopYt(); syncAudio(tr, t); }
   }
+  $('thumb').hidden = joined && !ytCover();
   document.body.classList.toggle('hraje', joined); // světýlka ožijí
 }
 
