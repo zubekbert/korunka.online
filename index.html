@@ -1,19 +1,24 @@
 <!doctype html>
-<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1a17"><title>Koledy spolu</title>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#081226"><title>Koledy spolu</title>
 <meta name="description" content="Společný vánoční poslech – všechna zařízení hrají stejnou písničku ve stejnou vteřinu.">
 <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-tree.png?v=7">
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="assets/icon-tree-180.png?v=7">
-<link rel="stylesheet" href="assets/style.css?v=9"></head>
-<body><main class="shell"><header><a class="brand" href="./"><b>🎄</b> KOLEDY SPOLU</a><a class="admin-link" href="admin.html">Správa ✎</a></header>
-<section class="hero"><div class="eyebrow"><i></i> ŽIVĚ · VŠICHNI SLYŠÍ TOTÉŽ</div><h1>Vánoce zní<br><em>nejlíp spolu.</em></h1><p class="intro">Otevři stránku na kolika zařízeních chceš – všechna hrají stejnou písničku ve stejnou vteřinu.</p>
-<div class="countdown" id="countdown" hidden></div>
-<div class="player"><div class="record"><div class="disc" id="disc"><span>✳</span></div></div><div class="track-info"><div class="eyebrow">PRÁVĚ HRAJE</div><h2 id="track">Načítám playlist…</h2><p id="status"></p></div><button id="join" class="join" disabled><span>▶</span> Poslouchat</button>
+<link rel="stylesheet" href="assets/style.css?v=10"></head>
+<body><main class="shell"><header><a class="brand" href="./"><b>🎄</b> Koledy spolu</a><a class="admin-link" href="admin.html">Správa</a></header>
+<h1>Vánoce zní <em>nejlíp spolu.</em></h1>
+<p class="intro">Otevři stránku na kolika zařízeních chceš. Všechna hrají stejnou písničku ve stejnou vteřinu.</p>
+<div class="fakta"><span id="countdown" hidden></span></div>
+<div class="mrizka">
+<div class="vlevo"><section class="player" aria-label="Přehrávač">
+<div class="video" id="video" hidden><div id="ytplayer"></div><img id="thumb" alt=""><p id="ythint" hidden>Načítám video… Když běží reklama, po ní se samo srovná. Jinak klepni na video.</p><button id="ytsound" class="ytsound" hidden>🔊 Klepni pro zvuk</button></div>
+<div class="hraje-ted"><div class="record"><div class="disc" id="disc"></div></div><div class="track-info"><h2 id="track">Načítám playlist…</h2><p id="status"></p></div><button id="join" class="join" disabled><i></i>Poslouchat</button></div>
 <div class="progress"><span id="elapsed">0:00</span><div class="bar"><i id="bar"></i></div><span id="duration">0:00</span></div>
-<div class="volume"><span>HLASITOST</span><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Hlasitost"></div></div>
-<div class="stage" id="stage" hidden><div class="video" id="video" hidden><div id="ytplayer"></div><img id="thumb" alt=""><p id="ythint" hidden>Načítám video… Když běží reklama, po ní se samo srovná. Jinak klepni na video.</p><button id="ytsound" class="ytsound" hidden>🔊 Klepni pro zvuk</button></div><div class="lyrics" id="lyrics" hidden></div></div>
-<div class="note"><span>❄</span><p>Stačí jednou klepnout na <b>Poslouchat</b> – prohlížeč bez toho zvuk nepustí. Pak se přehrávání samo drží v souladu se všemi ostatními zařízeními.</p></div>
-<ol class="tracks" id="tracks"></ol>
-<p class="credits">Texty písniček: <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>. Videa: YouTube.</p>
-<footer><span id="sync">● Synchronizováno podle času</span><span id="count"></span></footer></section><audio id="audio" preload="auto"></audio>
-</main><script src="assets/app.js?v=9"></script><script src="assets/snow.js?v=9"></script></body></html>
+</section>
+<p class="note">Stačí jednou klepnout na <b>Poslouchat</b>, bez toho prohlížeč zvuk nepustí. Dál se hudba sama drží s ostatními.</p></div>
+<div class="vpravo">
+<div class="stage" id="stage" hidden><div class="lyrics" id="lyrics" hidden></div></div>
+<section class="seznam"><h2>Co se hraje</h2><ol class="tracks" id="tracks"></ol></section>
+<p class="credits">Texty písniček: <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>. Videa: YouTube.</p></div></div>
+<footer><span id="sync">Synchronizováno podle času</span><span id="count"></span></footer><audio id="audio" preload="auto"></audio>
+</main><script src="assets/app.js?v=10"></script><script src="assets/decor.js?v=10"></script></body></html>

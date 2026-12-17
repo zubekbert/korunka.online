@@ -19,7 +19,7 @@ Na **[www.korunka.online/admin.html](https://www.korunka.online/admin.html)**:
 | `index.html`, `assets/app.js` | stránka pro posluchače a synchronizace |
 | `admin.html`, `assets/admin.js` | správa playlistu |
 | `playlist.json` | seznam písniček, ukládá ho správa |
-| `assets/style.css`, `assets/snow.js` | vzhled, sníh a světýlka |
+| `assets/style.css`, `assets/decor.js`, `assets/fonts/` | vzhled, sníh, světýlka a písma (Figtree, Grandstander, licence OFL) |
 | `assets/icon-*.png`, `favicon.ico` | ikony ([Noto Emoji](https://github.com/googlefonts/noto-emoji), Apache 2.0) |
 | `hudba/` | vznikne sama, až ve správě nahraješ MP3 |
 | `CNAME` | adresa webu, nemazat |
