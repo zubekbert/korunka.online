@@ -33,10 +33,13 @@ button,input,textarea{font-family:inherit}
 /* ---------- rozvržení ---------- */
 .shell{position:relative;max-width:1120px;margin:auto;padding:78px 32px 48px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.brand{text-decoration:none;font:700 19px/1 var(--nadpis);color:var(--text);display:flex;align-items:center;gap:8px;min-height:44px}
+.brand{text-decoration:none;font:800 24px/1 var(--nadpis);color:var(--text);display:flex;align-items:center;gap:8px;min-height:44px}
+.brand em{font-style:normal;color:var(--zlata)}
 .brand img{margin-top:-4px}
 .admin-link{text-decoration:none;color:var(--tlum);font-size:14px;font-weight:600;padding:11px 16px;border-radius:999px;background:var(--karta)}
 .admin-link:hover{color:var(--text);background:var(--karta2)}
+.titul{margin-bottom:10px}
+.titul .logo{margin:0;font-size:clamp(44px,5.4vw,60px);line-height:1.1}
 h1{font:800 clamp(38px,6vw,62px)/1.02 var(--nadpis);letter-spacing:-.02em;margin:34px 0 14px;text-wrap:balance}
 h1 em{font-style:normal;color:var(--zlata)}
 .intro{color:var(--tlum);font-size:17px;margin:0 0 36px;max-width:54ch}
@@ -96,7 +99,7 @@ h1 em{font-style:normal;color:var(--zlata)}
 .tracks li.now b{font-weight:700;color:var(--zlata)}
 .tracks li.now::before{content:'';width:22px;height:24px;margin-left:-5px;background:url(stromek.svg) center/contain no-repeat}
 /* zasněžená zem na konci stránky: vesnička jako na pozadí, jen blíž, a v ní velký stromeček */
-.zeme{position:relative;height:300px;margin-top:-30px;overflow:hidden;pointer-events:none}
+.zeme{position:relative;height:300px;margin-top:clamp(40px,calc((100vw - 1080px)*.2),200px);overflow:hidden;pointer-events:none}
 .zeme>svg{position:absolute;left:50%;bottom:0;width:max(100%,2000px);height:auto;transform:translateX(-50%);display:block}
 .velky{position:absolute;left:50%;bottom:26px;width:218px;height:256px;margin-left:-14px}
 .velky svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
@@ -165,8 +168,9 @@ h1 em{font-style:normal;color:var(--zlata)}
 .shell{padding:66px 16px 34px}
 .intro{font-size:16px}
 h1{margin-top:20px}
+.titul .logo{margin:0;font-size:min(10.8vw,46px)}
 .intro{margin-bottom:30px}
-.zeme{margin-top:-6px}
+.zeme{margin-top:14px}
 .velky{width:186px;height:218px;margin-left:4px}
 .player{padding:14px;margin:0 -4px}
 .hraje-ted{grid-template-columns:minmax(0,1fr);gap:14px;padding:0 4px}
