@@ -1,16 +1,32 @@
-# Koledy spolu
+# 🎄 Koledy spolu
 
-Statická stránka pro GitHub Pages (www.korunka.online). Koledy hrají pořád dokola a všechna zařízení jsou synchronizovaná podle přesného času – každé si spočítá, která skladba a která vteřina má právě hrát. Server není potřeba.
+Vánoční rádio na **[www.korunka.online](https://www.korunka.online)**. Kdo stránku otevře, slyší stejnou písničku ve stejnou vteřinu jako všichni ostatní. Běží zdarma na GitHub Pages z větve `Vánoce`, bez serveru.
 
 ## Přidávání písniček
 
-Otevři **www.korunka.online/admin.html**:
+Na **[www.korunka.online/admin.html](https://www.korunka.online/admin.html)**:
 
-1. Jednou vlož GitHub token (návod je přímo na stránce). Uloží se jen v tom prohlížeči.
-2. Vlož odkaz na YouTube video, nebo nahraj MP3.
-3. Text písničky se zkusí najít automaticky na lrclib.net. Případně ho vlož ručně přes ✎. Text s časy `[01:23.45]` běží s hudbou.
-4. Klikni na **Uložit playlist na web**. Změna se projeví zhruba za 1–2 minuty.
+1. Jednou vlož GitHub token (návod je na stránce). Uloží se jen v tom prohlížeči.
+2. Vlož odkaz na YouTube, nebo nahraj MP3.
+3. Text se zkusí najít sám na lrclib.net, jinak ho vlož přes ✎. Text s časy `[01:23.45]` běží s hudbou.
+4. Klikni na **Uložit playlist na web**. Projeví se za pár minut, i lidem, kteří mají stránku už otevřenou.
 
-YouTube videa se přehrávají přímo na stránce. Některá videa autoři nedovolují vkládat na jiné weby; správa na to upozorní. Na iPhonu může být potřeba jednou klepnout na video.
+## Soubory
 
-Výchozí nahrávky jsou volná díla (public domain) kapel United States Air Force Band z Wikimedia Commons; odkazy na zdroje jsou v `playlist.json`.
+| Soubor | K čemu je |
+| --- | --- |
+| `index.html`, `assets/app.js` | stránka pro posluchače a synchronizace |
+| `admin.html`, `assets/admin.js` | správa playlistu |
+| `playlist.json` | seznam písniček, ukládá ho správa |
+| `assets/style.css`, `assets/snow.js` | vzhled, sníh a světýlka |
+| `assets/icon-*.png`, `favicon.ico` | ikony ([Noto Emoji](https://github.com/googlefonts/noto-emoji), Apache 2.0) |
+| `hudba/` | vznikne sama, až ve správě nahraješ MP3 |
+| `CNAME` | adresa webu, nemazat |
+
+## Jak funguje synchronizace
+
+- **Přesný čas:** hodiny zařízení se porovnají s časem, který posílá server. Když jdou špatně, odchylka se započítá. Z času se pak spočítá, co má právě hrát.
+- **Malá odchylka** se dorovná neslyšitelnou změnou rychlosti.
+- **Pomalý internet:** začne se stahovat kousek, který teprve přijde, a pustí se přesně včas. Náskok se přizpůsobuje rychlosti připojení.
+- **Výpadek:** hraje se ze zásoby. Po návratu sítě se přehrávání samo srovná.
+- **Změna playlistu** se kontroluje každou minutu.

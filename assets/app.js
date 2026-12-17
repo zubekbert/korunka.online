@@ -1,20 +1,59 @@
-// Všechna zařízení počítají pozici ze stejného společného začátku (EPOCH),
-// takže hrají stejně bez serveru. Playlist se točí dokola.
-// Skladba je buď MP3 (typ "mp3" nebo bez typu), nebo YouTube video (typ "youtube").
-// Volitelně má "text" (prostý text nebo LRC s časy) a "posun" (sekundy, posune časování textu).
+// Koledy spolu – všechna zařízení hrají totéž bez serveru.
+// Každé si z přesného času spočítá, která písnička a která vteřina má právě znít.
+// Playlist se točí dokola od společného začátku (EPOCH).
+// Skladba je MP3 (typ "mp3" nebo bez typu), nebo YouTube video (typ "youtube").
+// Volitelně má "text" (prostý nebo LRC s časy) a "posun" (sekundy, posune časování textu).
 const EPOCH = Date.UTC(2026, 0, 1);
 const SILENCE = 'data:audio/wav;base64,UklGRuwAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YcgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
 const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const audio = $('audio');
-let list = [], total = 0, joined = false, cur = -1, lastSeek = 0, shown = -1, vol = 0.8;
-let yt = null, ytReady = false, ytId = null, ytLoadedAt = 0, ytUnmutedAt = 0, ytNeedsTap = false, ytLag = 0.3, ytSeeks = 0, ytCheck = 0, ytEverPlayed = false, ytLoadedId = null, ytLastPlay = 0, ytStuckSince = 0, ytRetries = 0, lines = [], lineIdx = -1;
+const PL_URL = new URLSearchParams(location.search).get('pl')?.match(/^test\/[\w-]+\.json$/)?.[0] || 'playlist.json';
+let list = [], total = 0, plText = '', joined = false, shown = -1, vol = 0.8, lines = [], lineIdx = -1;
 
 const pisn = n => n + (n === 1 ? ' písnička' : n > 1 && n < 5 ? ' písničky' : ' písniček');
 const fmt = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const isYt = tr => tr.typ === 'youtube';
 
+// fetch s časovým limitem, ať na špatné síti nic nevisí donekonečna.
+function get(url, opt, ms = 10000) {
+  const c = new AbortController(), id = setTimeout(() => c.abort(), ms);
+  return fetch(url, { ...opt, signal: c.signal }).finally(() => clearTimeout(id));
+}
+
+// ---------- přesný čas ----------
+// Hodiny zařízení můžou jít špatně. Server posílá v hlavičce Date přesný čas, ale jen na celé vteřiny.
+// Každý dotaz proto řekne jen rozmezí, kde odchylka leží; dotazy mířené na přelom vteřiny ho zúží.
+// Opravuje se jen tehdy, když hodiny zařízení do rozmezí prokazatelně nepatří.
+let clockOffset = 0, clockBusy = false, clockDrift = Date.now() - performance.now();
+const now = () => Date.now() + clockOffset;
+
+async function syncClock() {
+  if (clockBusy) return;
+  clockBusy = true;
+  let lo = -Infinity, hi = Infinity, rtt = Infinity;
+  const fix = () => { if (hi - lo <= 2500 && (clockOffset < lo || clockOffset > hi)) clockOffset = (lo + hi) / 2; };
+  try {
+    for (let k = 0; k < 9 && hi - lo > 120; k++) {
+      if (k) await sleep(1000 - (((Date.now() + (lo + hi) / 2 + rtt / 2) % 1000) + 1000) % 1000);
+      const a = Date.now(), p = performance.now();
+      const r = await get(PL_URL, { method: 'HEAD', cache: 'no-store' });
+      const b = a + performance.now() - p, d = Date.parse(r.headers.get('date'));
+      if (!d) break;
+      rtt = Math.min(rtt, b - a);
+      const l = Math.max(lo, d - b), h = Math.min(hi, d + 1000 - a);
+      if (l > h) { lo = -Infinity; hi = Infinity; break; } // odpovědi si odporují -> nic neměnit
+      lo = l; hi = h;
+      if (!joined) fix();
+    }
+  } catch {}
+  fix();
+  clockBusy = false;
+  if (hi === Infinity) setTimeout(syncClock, 20000); // nepovedlo se -> zkusit později
+}
+
 function where() {
-  let t = ((Date.now() - EPOCH) / 1000) % total;
+  let t = ((((now() - EPOCH) / 1000) % total) + total) % total;
   for (let i = 0; i < list.length; i++) { if (t < list[i].delka) return { i, t }; t -= list[i].delka; }
   return { i: 0, t: 0 };
 }
@@ -57,68 +96,174 @@ function updateLyrics(t) {
   if (k >= 0) box.scrollTo({ top: ps[k].offsetTop - box.clientHeight / 2 + ps[k].clientHeight / 2, behavior: 'smooth' });
 }
 
+// ---------- řízení přehrávání (stejné pro MP3 i YouTube) ----------
+// p = přehrávač: pos(), playing(), stalled(), ended(), buffered(x), seek(x), rate(r), hold(), resume()
+//  malá odchylka  -> neslyšitelně zrychlit/zpomalit,
+//  napřed         -> chvilku podržet a pustit přesně včas,
+//  pozadu         -> skočit; když data ještě nejsou stažená, tak s náskokem podle rychlosti připojení.
+const ctl = { lead: 1, gap: 3000, seekAt: -1e9, pending: null, holding: 0, fresh: false, rate: 1, okSince: 0, stallAt: 0, stalls: [] };
+const sec = () => performance.now();
+
+function ctlStart(lead) { // právě se načítá nová skladba
+  ctl.known = true;
+  clearTimeout(ctl.holding);
+  Object.assign(ctl, { holding: 0, pending: { at: sec(), lead }, fresh: true, rate: 1, seekAt: sec(), stallAt: 0, okSince: 0 });
+}
+// Než se rychlost připojení změří na první písničce, odhadne se z toho, jak dlouho se načítal přehrávač.
+const firstLead = () => { if (!ctl.known) ctl.lead = Math.min(15, Math.max(1, ytLoadTook / 2000)); };
+function setRate(p, r) { if (ctl.rate !== r) { ctl.rate = r; p.rate(r); } }
+function jump(p, t, lead, learn) {
+  setRate(p, 1); p.seek(t + lead);
+  ctl.seekAt = sec(); ctl.fresh = true; ctl.okSince = 0;
+  ctl.pending = learn ? { at: sec(), lead } : null;
+}
+
+function follow(p, tr, t) {
+  if (ctl.holding || p.ended()) return;
+  const n = sec(), d = p.pos() - t, left = tr.delka - t;
+
+  if (!p.playing()) {
+    if (!p.stalled()) return;
+    if (!ctl.stallAt) {
+      ctl.stallAt = n;
+      // Zasekávání během hraní -> příště si nechat větší náskok, ať se stihne víc stáhnout.
+      if (!ctl.pending && n - ctl.seekAt > 2000) {
+        ctl.stalls = [...ctl.stalls.filter(x => n - x < 60000), n];
+        if (ctl.stalls.length > 1) ctl.lead = Math.min(20, ctl.lead * 1.4 + 1);
+      }
+    }
+    // Stahuje se už dávno odehrané místo -> radši začít stahovat to, co teprve přijde.
+    if (d < -Math.max(4, ctl.lead) && n - ctl.seekAt > Math.max(ctl.gap, 8000) && left > ctl.lead + 3) {
+      ctl.gap = Math.min(30000, ctl.gap * 1.5);
+      jump(p, t, ctl.lead, true);
+    }
+    return;
+  }
+  ctl.stallAt = 0;
+
+  if (ctl.pending) { // první chvíle po načtení: kolik času to opravdu zabralo?
+    const took = (n - ctl.pending.at) / 1000, need = took * 1.2 + 0.2;
+    // Nahoru jen postupně: jeden výpadek nebo reklama ještě neznamená pomalou linku. Dolů rychle.
+    if (took < 15) ctl.lead = need > ctl.lead ? Math.min(20, need, ctl.lead * 1.5 + 1) : Math.max(0.6, (ctl.lead + need) / 2);
+    ctl.pending = null;
+  }
+
+  const off = Math.abs(d);
+  if (d > (ctl.fresh ? 0.06 : 0.6) && d < ctl.lead + 3) { // napřed
+    setRate(p, 1); p.hold(); ctl.fresh = false;
+    ctl.holding = setTimeout(() => { ctl.holding = 0; if (joined) p.resume(); }, Math.max(0, d * 1000 - 15));
+    return;
+  }
+  if (off > 0.6) { // pozadu nebo úplně mimo
+    if (p.buffered(t + 0.3)) { if (n - ctl.seekAt > 1200) jump(p, t, 0.3, false); }
+    else if (n - ctl.seekAt > ctl.gap && left > ctl.lead + 3) { ctl.gap = Math.min(30000, ctl.gap * 1.5); jump(p, t, ctl.lead, true); }
+    return;
+  }
+  ctl.fresh = false;
+  if (off > 0.15) setRate(p, d > 0 ? 0.9 : 1.1);
+  else if (off > 0.04) setRate(p, d > 0 ? 0.95 : 1.05);
+  else if (off < 0.015 || ctl.rate !== 1 && (ctl.rate > 1) === (d > 0)) setRate(p, 1);
+  if (!ctl.okSince) ctl.okSince = n; else if (n - ctl.okSince > 20000) ctl.gap = 3000;
+}
+
 // ---------- MP3 ----------
-function syncAudio(i, t) {
-  if (i !== cur) {
-    cur = i; audio.src = list[i].soubor;
-    audio.addEventListener('loadedmetadata', () => { audio.currentTime = where().t; lastSeek = Date.now(); }, { once: true });
+let cur = null;
+const mp3 = {
+  pos: () => audio.currentTime,
+  playing: () => !audio.paused && audio.readyState > 2 && !audio.seeking,
+  stalled: () => !audio.paused && audio.readyState > 0,
+  ended: () => audio.ended,
+  buffered: x => { const b = audio.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= x && b.end(i) > x + 0.5) return true; return false; },
+  seek: x => { audio.currentTime = x; },
+  rate: r => { audio.playbackRate = r; },
+  hold: () => audio.pause(),
+  resume: () => audio.play().catch(() => {}),
+};
+function syncAudio(tr, t) {
+  if (tr.soubor !== cur) {
+    cur = tr.soubor; firstLead(); ctlStart(ctl.lead); audio.src = cur; audio.playbackRate = 1;
+    audio.addEventListener('loadedmetadata', () => { if (cur === tr.soubor) { const x = where().t + ctl.lead; if (x < tr.delka - 1) audio.currentTime = x; } }, { once: true });
     audio.play().catch(() => {});
     return;
   }
-  // audio.ended: písnička skončila o kousek dřív než v rozpisu -> počkat na další, nepouštět ji znovu od začátku.
-  if (audio.readyState < 2 || audio.seeking || audio.ended) return;
-  if (audio.paused) audio.play().catch(() => {});
-  const diff = audio.currentTime - t;
-  if (Math.abs(diff) > 0.4 && Date.now() - lastSeek > 3000) { audio.currentTime = t + 0.1; audio.playbackRate = 1; lastSeek = Date.now(); }
-  else if (Math.abs(diff) > 0.02) audio.playbackRate = Math.min(1.05, Math.max(0.95, 1 - diff * 0.4));
-  else audio.playbackRate = 1;
+  if (audio.error && sec() - ctl.seekAt > 5000) { cur = null; return; } // síť vypadla -> zkusit znovu
+  if (audio.ended && t < tr.delka - 3) { cur = null; return; } // playlist o jedné písničce: znovu od začátku
+  if (audio.paused && !ctl.holding && !audio.ended) audio.play().catch(() => {});
+  follow(mp3, tr, t);
 }
-function stopAudio() { if (cur !== -1) { audio.pause(); cur = -1; } }
+function stopAudio() { if (cur) { audio.pause(); cur = null; clearTimeout(ctl.holding); ctl.holding = 0; } }
 
 // ---------- YouTube ----------
+// Prohlížeče spustí video samy jen ztlumené -> spustíme ztlumené a zvuk zapneme, jakmile hraje.
+let yt = null, ytReady = false, ytMadeAt = 0, ytLoadTook = 0, ytId = null, ytLoadedAt = 0, ytPlayed = false, ytUnmutedAt = 0,
+  ytNeedsTap = false, ytLastPlay = 0, ytStuckSince = 0, ytRetries = 0, ytError = 0;
+const ytState = () => yt.getPlayerState();
+const ytPlayer = {
+  pos: () => yt.getCurrentTime(),
+  playing: () => ytState() === YT.PlayerState.PLAYING,
+  stalled: () => ytState() === YT.PlayerState.BUFFERING,
+  ended: () => ytState() === YT.PlayerState.ENDED,
+  buffered: x => x > yt.getCurrentTime() && x + 1 < yt.getVideoLoadedFraction() * yt.getDuration(),
+  seek: x => yt.seekTo(x, true),
+  rate: r => yt.setPlaybackRate(r),
+  hold: () => { yt.mute(); ytUnmutedAt = 0; yt.pauseVideo(); },
+  resume: () => yt.playVideo(),
+};
+let ytApiAt = 0;
 function loadYtApi() {
-  if ($('ytapi')) return;
-  window.onYouTubeIframeAPIReady = () => {
-    yt = new YT.Player('ytplayer', {
-      playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, iv_load_policy: 3, fs: 0 },
-      events: { onReady: () => { ytReady = true; yt.setVolume(vol * 100); } }
-    });
-  };
-  const s = document.createElement('script'); s.id = 'ytapi'; s.src = 'https://www.youtube.com/iframe_api'; document.head.append(s);
+  ytApiAt = sec();
+  if (window.YT?.Player) return makeYt();
+  window.onYouTubeIframeAPIReady = makeYt;
+  const s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = () => { s.remove(); setTimeout(loadYtApi, 3000); };
+  document.head.append(s);
+}
+function makeYt() {
+  if (yt) { try { yt.destroy(); } catch {} }
+  if (!$('ytplayer')) { const d = document.createElement('div'); d.id = 'ytplayer'; $('video').prepend(d); }
+  ytReady = false; ytId = null; ytMadeAt = sec();
+  yt = new YT.Player('ytplayer', {
+    playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, iv_load_policy: 3, fs: 0 },
+    events: {
+      onReady: () => { ytReady = true; ytLoadTook = sec() - ytApiAt; yt.setVolume(vol * 100); if (joined) tick(); },
+      onStateChange: () => { if (joined) tick(); },
+      onError: e => { ytError = e.data; },
+    },
+  });
+}
+function loadVideo(tr, t) {
+  firstLead();
+  const lead = t < 3 && ctl.lead < 1.5 ? Math.min(ctl.lead, 0.8) : ctl.lead;
+  ytId = tr.id; ytPlayed = false; ytUnmutedAt = 0; ytStuckSince = 0; ytError = 0; ytLoadedAt = sec();
+  ctlStart(lead); yt.mute(); yt.loadVideoById({ videoId: tr.id, startSeconds: Math.min(t + lead, tr.delka - 1) }); yt.setPlaybackRate(1);
 }
 function syncYt(tr, t) {
-  if (!ytReady) return;
-  // Prohlížeče spustí video samy jen ztlumené -> spustíme ztlumené a zvuk zapneme, jakmile hraje.
-  const now0 = Date.now();
-  if (ytId !== tr.id) { ytId = tr.id; ytUnmutedAt = 0; ytSeeks = 0; ytCheck = 0; ytEverPlayed = false; ytRetries = 0; }
-  const st = yt.getPlayerState(), playing = st === YT.PlayerState.PLAYING;
-  if (playing) ytEverPlayed = true;
-  // Pojistka: video už hrálo a pak déle než 45 s stojí (např. se nenačetla reklama) -> načíst znovu.
-  if (st === YT.PlayerState.UNSTARTED && ytEverPlayed) {
-    if (!ytStuckSince) ytStuckSince = now0;
-    else if (now0 - ytStuckSince > 45000) { ytLoadedId = null; ytStuckSince = 0; ytEverPlayed = false; }
-  } else ytStuckSince = 0;
-  // Video se do 40 s vůbec nerozjelo (reklama se nenačetla apod.) -> zkusit načíst znovu, nejvýš 2×.
-  if (!ytEverPlayed && ytLoadedId === tr.id && now0 - ytLoadedAt > 40000 && ytRetries < 2) { ytRetries++; ytLoadedId = null; }
-  // Načtení videa. Žádné opakované načítání: během reklamy YouTube hlásí "nespuštěno"
-  // a nové načtení by reklamu pustilo znovu. Po reklamě se video samo dorovná skokem.
-  if (ytLoadedId !== tr.id) {
-    ytLoadedId = tr.id; ytUnmutedAt = 0; yt.mute(); yt.loadVideoById({ videoId: tr.id, startSeconds: t + 1 }); ytLoadedAt = lastSeek = now0; return;
-  }
-  if (playing && !ytUnmutedAt && !ytNeedsTap) { yt.unMute(); yt.setVolume(vol * 100); ytUnmutedAt = Date.now(); }
-  // Prohlížeč zvuk nepovolil a video zastavil -> hraj dál ztlumeně a nabídni tlačítko pro zvuk.
-  if (st === YT.PlayerState.PAUSED && ytUnmutedAt && Date.now() - ytUnmutedAt < 3000) { ytNeedsTap = true; yt.mute(); }
+  const n = sec();
+  if (!ytReady) { if (yt && navigator.onLine && n - ytMadeAt > 45000) makeYt(); return; } // přehrávač se nenačetl
+  if (ytId !== tr.id) { ytRetries = 0; return loadVideo(tr, t); }
+  const st = ytState(), playing = st === YT.PlayerState.PLAYING, banned = [100, 101, 150].includes(ytError);
+  if (playing) { ytPlayed = true; ytError = 0; }
   $('ytsound').hidden = !ytNeedsTap;
-  $('ythint').hidden = playing || ytNeedsTap || Date.now() - ytLoadedAt < 4000;
-  if (!playing) { if (st !== YT.PlayerState.BUFFERING && now0 - ytLastPlay > 2000) { yt.playVideo(); ytLastPlay = now0; } return; }
-  const diff = yt.getCurrentTime() - t, now = Date.now();
-  // Po skoku změříme, o kolik se minul, a příště to započítáme (každé zařízení se samo zkalibruje).
-  if (ytCheck && now >= ytCheck) { ytLag = Math.min(2, Math.max(0, ytLag - diff)); ytCheck = 0; }
-  const limit = ytSeeks < 3 ? 0.08 : 0.35;
-  if (Math.abs(diff) > limit && now - lastSeek > 2500) { yt.seekTo(t + ytLag, true); lastSeek = now; ytCheck = now + 1500; ytSeeks++; }
+  $('ythint').hidden = playing || ytNeedsTap || !!ctl.holding || n - ytLoadedAt < 4000;
+  $('ythint').textContent = banned ? 'Tohle video YouTube nedovolil přehrát. Další písnička naskočí sama.'
+    : navigator.onLine ? 'Načítám video… Když běží reklama, po ní se samo srovná. Jinak klepni na video.' : 'Nejde internet. Jakmile naskočí, hudba se sama srovná.';
+  if (banned) return;
+  // Pojistky. Během reklamy YouTube hlásí "nespuštěno", proto se nové načtení zkouší až po dlouhé době.
+  if (st !== YT.PlayerState.UNSTARTED) ytStuckSince = 0; else if (!ytStuckSince) ytStuckSince = n;
+  const stuck = ytStuckSince && n - ytStuckSince > 45000 && ytRetries < 3;
+  const failed = ytError && n - ytLoadedAt > 5000 * (1 + ytRetries);
+  if (stuck || failed) { ytRetries++; return loadVideo(tr, t); }
+  if (st === YT.PlayerState.ENDED) { if (t < tr.delka - 3) loadVideo(tr, t); return; } // playlist o jedné písničce
+  // Prohlížeč zvuk nepovolil a video zastavil -> hraj dál ztlumeně a nabídni tlačítko pro zvuk.
+  if (st === YT.PlayerState.PAUSED && ytUnmutedAt && n - ytUnmutedAt < 3000 && !ctl.holding) { ytNeedsTap = true; ytUnmutedAt = 0; yt.mute(); }
+  if (!playing && st !== YT.PlayerState.BUFFERING && !ctl.holding && n - ytLastPlay > 2000) { ytLastPlay = n; yt.playVideo(); }
+  follow(ytPlayer, tr, t);
+  // Zvuk až ve chvíli, kdy video hraje a sedí.
+  if (playing && !ctl.holding && !ytUnmutedAt && !ytNeedsTap && Math.abs(yt.getCurrentTime() - where().t) < 0.6) { yt.unMute(); yt.setVolume(vol * 100); ytUnmutedAt = n; }
 }
-function stopYt() { if (ytId) { ytId = ytLoadedId = null; if (ytReady) yt.stopVideo(); } $('ythint').hidden = $('ytsound').hidden = true; }
-$('ytsound').onclick = () => { ytNeedsTap = false; ytUnmutedAt = Date.now(); yt.unMute(); yt.setVolume(vol * 100); yt.playVideo(); $('ytsound').hidden = true; };
+function stopYt() { if (ytId) { ytId = null; clearTimeout(ctl.holding); ctl.holding = 0; if (ytReady) yt.stopVideo(); } $('ythint').hidden = $('ytsound').hidden = true; }
+$('ytsound').onclick = () => { ytNeedsTap = false; ytUnmutedAt = sec(); yt.unMute(); yt.setVolume(vol * 100); yt.playVideo(); $('ytsound').hidden = true; };
 
 // ---------- hlavní smyčka ----------
 function tick() {
@@ -130,7 +275,7 @@ function tick() {
   updateLyrics(t);
   $('thumb').hidden = joined;
   if (joined) {
-    if (isYt(tr)) { stopAudio(); syncYt(tr, t); } else { stopYt(); syncAudio(i, t); }
+    if (isYt(tr)) { stopAudio(); syncYt(tr, t); } else { stopYt(); syncAudio(tr, t); }
   }
   $('disc').classList.toggle('playing', joined);
 }
@@ -166,14 +311,44 @@ $('join').onclick = () => {
 $('volume').oninput = e => { vol = +e.target.value; audio.volume = vol; if (ytReady) yt.setVolume(vol * 100); };
 audio.volume = vol;
 
-fetch(new URLSearchParams(location.search).get('pl')?.match(/^test\/[\w-]+\.json$/)?.[0] || 'playlist.json', { cache: 'no-store' }).then(r => r.json()).then(p => {
-  list = p; total = p.reduce((s, t) => s + t.delka, 0);
+// ---------- playlist ----------
+function applyPlaylist(text) {
+  const p = JSON.parse(text);
+  if (!Array.isArray(p) || !p.length) throw new Error('prázdný playlist');
+  plText = text; list = p; total = p.reduce((s, t) => s + t.delka, 0); shown = -1;
   $('tracks').replaceChildren(...p.map(t => {
     const li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('span');
     b.textContent = t.nazev; s.textContent = (isYt(t) ? 'YouTube · ' : '') + fmt(t.delka);
     li.append(b, s); return li;
   }));
   $('count').textContent = pisn(p.length) + ' · ' + fmt(total) + ' dokola';
-  if (p.some(isYt)) loadYtApi();
-  $('join').disabled = false; tick(); setInterval(tick, 500);
-}).catch(() => { $('track').textContent = 'Playlist se nepodařilo načíst'; });
+  if (p.some(isYt) && !window.onYouTubeIframeAPIReady) loadYtApi();
+  $('join').disabled = false; tick();
+}
+// Playlist se hlídá i za běhu: po úpravě ve správě musí všichni přejít na nový, jinak by každý hrál něco jiného.
+async function loadPlaylist() {
+  try {
+    const r = await get(PL_URL, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    const text = await r.text();
+    if (text !== plText) { applyPlaylist(text); try { localStorage.setItem('playlist:' + PL_URL, text); } catch {} }
+    return true;
+  } catch { return false; }
+}
+async function start() {
+  for (let wait = 1000; !(await loadPlaylist()); wait = Math.min(wait * 2, 15000)) {
+    if (!list.length) { // síť nejde -> zatím poslední známý playlist
+      try { applyPlaylist(localStorage.getItem('playlist:' + PL_URL)); } catch { $('track').textContent = 'Čekám na připojení…'; }
+    }
+    await sleep(wait);
+  }
+}
+start(); syncClock();
+setInterval(() => { if (list.length) tick(); }, 250);
+setInterval(loadPlaylist, 60000);
+setInterval(syncClock, 600000);
+setInterval(() => { // někdo přenastavil hodiny nebo se zařízení probudilo ze spánku
+  const d = Date.now() - performance.now();
+  if (Math.abs(d - clockDrift) > 300) { clockDrift = d; syncClock(); }
+}, 2000);
+addEventListener('online', () => { loadPlaylist(); syncClock(); });
