@@ -9,7 +9,8 @@ Na **[www.korunka.online/admin.html](https://www.korunka.online/admin.html)**:
 1. Jednou vlož GitHub token (návod je na stránce). Uloží se jen v tom prohlížeči.
 2. Vlož odkaz na YouTube, nebo nahraj MP3.
 3. Text se zkusí najít sám na lrclib.net, jinak ho vlož přes ✎. Text s časy `[01:23.45]` běží s hudbou.
-4. Klikni na **Uložit playlist na web**. Projeví se za pár minut, i lidem, kteří mají stránku už otevřenou.
+4. Video u písničky vyměníš přes ✎. Správa při otevření sama zkontroluje délky a označí videa, která nejdou přehrát.
+5. Klikni na **Uložit playlist na web**. Projeví se za pár minut, i lidem, kteří mají stránku už otevřenou.
 
 ## Soubory
 

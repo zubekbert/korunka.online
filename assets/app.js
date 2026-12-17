@@ -187,7 +187,7 @@ function syncAudio(tr, t) {
     return;
   }
   if (audio.error && sec() - ctl.seekAt > 5000) { cur = null; return; } // síť vypadla -> zkusit znovu
-  if (audio.ended && t < tr.delka - 3) { cur = null; return; } // playlist o jedné písničce: znovu od začátku
+  if (audio.ended && t < Math.min(tr.delka, audio.duration) - 3) { cur = null; return; } // playlist o jedné písničce: znovu od začátku
   if (audio.paused && !ctl.holding && !audio.ended) audio.play().catch(() => {});
   follow(mp3, tr, t);
 }
@@ -246,7 +246,8 @@ function syncYt(tr, t) {
   if (playing) { ytPlayed = true; ytError = 0; }
   $('ytsound').hidden = !ytNeedsTap;
   $('ythint').hidden = playing || ytNeedsTap || !!ctl.holding || n - ytLoadedAt < 4000;
-  $('ythint').textContent = banned ? 'Tohle video YouTube nedovolil přehrát. Další písnička naskočí sama.'
+  $('ythint').textContent = st === YT.PlayerState.ENDED ? 'Za chvilku začne další písnička.'
+    : banned ? 'Tohle video YouTube nedovolil přehrát. Další písnička naskočí sama.'
     : navigator.onLine ? 'Načítám video… Když běží reklama, po ní se samo srovná. Jinak klepni na video.' : 'Nejde internet. Jakmile naskočí, hudba se sama srovná.';
   if (banned) return;
   // Pojistky. Během reklamy YouTube hlásí "nespuštěno", proto se nové načtení zkouší až po dlouhé době.
@@ -254,7 +255,7 @@ function syncYt(tr, t) {
   const stuck = ytStuckSince && n - ytStuckSince > 45000 && ytRetries < 3;
   const failed = ytError && n - ytLoadedAt > 5000 * (1 + ytRetries);
   if (stuck || failed) { ytRetries++; return loadVideo(tr, t); }
-  if (st === YT.PlayerState.ENDED) { if (t < tr.delka - 3) loadVideo(tr, t); return; } // playlist o jedné písničce
+  if (st === YT.PlayerState.ENDED) { if (t < Math.min(tr.delka, yt.getDuration()) - 3) loadVideo(tr, t); return; } // playlist o jedné písničce
   // Prohlížeč zvuk nepovolil a video zastavil -> hraj dál ztlumeně a nabídni tlačítko pro zvuk.
   if (st === YT.PlayerState.PAUSED && ytUnmutedAt && n - ytUnmutedAt < 3000 && !ctl.holding) { ytNeedsTap = true; ytUnmutedAt = 0; yt.mute(); }
   if (!playing && st !== YT.PlayerState.BUFFERING && !ctl.holding && n - ytLastPlay > 2000) { ytLastPlay = n; yt.playVideo(); }
@@ -312,9 +313,17 @@ $('volume').oninput = e => { vol = +e.target.value; audio.volume = vol; if (ytRe
 audio.volume = vol;
 
 // ---------- playlist ----------
+// Snese i ručně upravený soubor: celý odkaz místo ID, chybějící název nebo délku.
+// Musí to na všech zařízeních vyjít stejně, proto se nic nezjišťuje z přehrávače.
+function cleanTrack(t) {
+  const link = String(t?.id || t?.url || ''), id = link.match(/(?:youtu\.be\/|[?&]v=|embed\/|shorts\/|live\/)([\w-]{11})/)?.[1] || link.trim();
+  const yt = t?.typ === 'youtube' || !t?.soubor;
+  if (yt && !/^[\w-]{11}$/.test(id)) return null;
+  return { ...t, ...(yt ? { typ: 'youtube', id } : { typ: 'mp3' }), nazev: t.nazev || 'Písnička', delka: +t.delka > 5 ? +t.delka : 240 };
+}
 function applyPlaylist(text) {
-  const p = JSON.parse(text);
-  if (!Array.isArray(p) || !p.length) throw new Error('prázdný playlist');
+  const p = JSON.parse(text).map(cleanTrack).filter(Boolean);
+  if (!p.length) throw new Error('prázdný playlist');
   plText = text; list = p; total = p.reduce((s, t) => s + t.delka, 0); shown = -1;
   $('tracks').replaceChildren(...p.map(t => {
     const li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('span');
