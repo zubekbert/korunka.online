@@ -1,0 +1,12 @@
+.git
+.gitignore
+.assetsignore
+.wrangler
+.dev.vars
+.DS_Store
+node_modules
+worker
+wrangler.jsonc
+README.md
+CNAME
+test

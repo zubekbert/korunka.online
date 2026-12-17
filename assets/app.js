@@ -1,6 +1,7 @@
-// Koledy spolu – všechna zařízení hrají totéž bez serveru.
+// Koledy spolu – všechna zařízení hrají totéž.
 // Každé si z přesného času spočítá, která písnička a která vteřina má právě znít.
-// Playlist se točí dokola od společného začátku (EPOCH).
+// Playlist se točí dokola od společného začátku (EPOCH, po přeskočení nebo změně playlistu pošle server jiný).
+// Server jen řekne, co hrát. Když vypadne, hraje se dál podle času.
 // Skladba je MP3 (typ "mp3" nebo bez typu), nebo YouTube video (typ "youtube").
 // Volitelně má "text" (prostý nebo LRC s časy) a "posun" (sekundy, posune časování textu).
 const EPOCH = Date.UTC(2026, 0, 1);
@@ -9,7 +10,7 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const audio = $('audio');
 const PL_URL = new URLSearchParams(location.search).get('pl')?.match(/^test\/[\w-]+\.json$/)?.[0] || 'playlist.json';
-let list = [], total = 0, plText = '', joined = false, shown = -1, lines = [], lineIdx = -1;
+let list = [], total = 0, anchor = EPOCH, plText = '', joined = false, shown = -1, lines = [], lineIdx = -1;
 
 const pisn = n => n + (n === 1 ? ' písnička' : n > 1 && n < 5 ? ' písničky' : ' písniček');
 const fmt = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -54,7 +55,7 @@ async function syncClock() {
 }
 
 function where() {
-  let t = ((((now() - EPOCH) / 1000) % total) + total) % total;
+  let t = ((((now() - anchor) / 1000) % total) + total) % total;
   for (let i = 0; i < list.length; i++) { if (t < list[i].delka) return { i, t }; t -= list[i].delka; }
   return { i: 0, t: 0 };
 }
@@ -117,7 +118,7 @@ function ctlStart(lead) { // právě se načítá nová skladba
 const firstLead = () => { if (!ctl.known) ctl.lead = Math.min(15, Math.max(1, ytLoadTook / 2000)); };
 function setRate(p, r) { if (ctl.rate !== r) { ctl.rate = r; ctl.rateAt = sec(); p.rate(r); } }
 function jump(p, t, lead, quick) {
-  setRate(p, 1); p.seek(t + lead); ctl.tries++;
+  setRate(p, 1); p.seek(t + lead); if (quick) ctl.tries++; // síť má vlastní brzdu (gap)
   ctl.seekAt = sec(); ctl.fresh = true; ctl.okSince = 0; ctl.woke = false; ctl.seen = [];
   ctl.pending = { at: sec(), lead, quick };
 }
@@ -172,8 +173,8 @@ function follow(p, tr, t) {
     return;
   }
   if (off > (ctl.rateBad > 1 ? 0.35 : 0.6)) { // pozadu nebo úplně mimo
-    if (n - ctl.seekAt > wait) {
-      if (p.buffered(t + ctl.quick)) return jump(p, t, ctl.quick, true);
+    if (p.buffered(t + ctl.quick)) { if (n - ctl.seekAt > wait) return jump(p, t, ctl.quick, true); }
+    else {
       if (n - ctl.seekAt > ctl.gap && left > ctl.lead + 3) { ctl.gap = Math.min(30000, ctl.gap * 1.5); return jump(p, t, ctl.lead, false); }
     }
     ctl.okSince = 0;
@@ -186,7 +187,7 @@ function follow(p, tr, t) {
   const to1 = off < 0.02 || (ctl.rate > 1) === (d > 0); // srovnáno, nebo už přetaženo na druhou stranu
   if (ctl.rateBad > 1 || off > 3) setRate(p, 1);
   else if (ctl.rate !== 1) { if (to1) setRate(p, 1); else if (off > 0.25) setRate(p, d > 0 ? 0.9 : 1.1); else if (off < 0.12) setRate(p, d > 0 ? 0.95 : 1.05); }
-  else if (off > 0.06) setRate(p, off > 0.15 ? (d > 0 ? 0.9 : 1.1) : (d > 0 ? 0.95 : 1.05));
+  else if (off > 0.04) setRate(p, off > 0.15 ? (d > 0 ? 0.9 : 1.1) : (d > 0 ? 0.95 : 1.05));
 }
 
 // ---------- MP3 ----------
@@ -301,7 +302,7 @@ function tick() {
   if (joined) {
     if (isYt(tr)) { stopAudio(); syncYt(tr, t); } else { stopYt(); syncAudio(tr, t); }
   }
-  $('disc').classList.toggle('playing', joined);
+  document.body.classList.toggle('hraje', joined); // světýlka ožijí
 }
 
 // Konec MP3 -> hned další (i když je stránka na pozadí a časovač běží pomaleji).
@@ -331,6 +332,7 @@ $('join').onclick = () => {
     stopAudio(); stopYt(); tick(); keepAwake(false);
     $('join').innerHTML = '<i></i>Poslouchat';
   }
+  tellServer();
 };
 
 // ---------- playlist ----------
@@ -342,10 +344,10 @@ function cleanTrack(t) {
   if (yt && !/^[\w-]{11}$/.test(id)) return null;
   return { ...t, ...(yt ? { typ: 'youtube', id } : { typ: 'mp3' }), nazev: t.nazev || 'Písnička', delka: +t.delka > 5 ? +t.delka : 240 };
 }
-function applyPlaylist(text) {
+function applyPlaylist(text, start = EPOCH) {
   const p = JSON.parse(text).map(cleanTrack).filter(Boolean);
   if (!p.length) throw new Error('prázdný playlist');
-  plText = text; list = p; total = p.reduce((s, t) => s + t.delka, 0); shown = -1;
+  plText = text; anchor = start; list = p; total = p.reduce((s, t) => s + t.delka, 0); shown = -1;
   $('tracks').replaceChildren(...p.map(t => {
     const li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('span');
     b.textContent = t.nazev; s.textContent = fmt(t.delka);
@@ -358,15 +360,63 @@ function applyPlaylist(text) {
 }
 // Playlist se hlídá i za běhu: po úpravě ve správě musí všichni přejít na nový, jinak by každý hrál něco jiného.
 async function loadPlaylist() {
+  if (server) return true; // playlist posílá server
   try {
     const r = await get(PL_URL, { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const text = await r.text();
-    if (text !== plText) { applyPlaylist(text); try { localStorage.setItem('playlist:' + PL_URL, text); } catch {} }
+    if (text !== plText && !server) { applyPlaylist(text); remember('playlist:' + PL_URL, text); }
     return true;
   } catch { return false; }
 }
+const remember = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+// ---------- server (Cloudflare): playlist, přeskočení, počet posluchačů ----------
+// server = poslední známý stav { v, playlist, start, od }. Platí dál, i když spojení spadne.
+let server = null, ws = null, wsSeen = 0, wsWait = 2000, wsTimer = 0, stateTimer = 0;
+const API = PL_URL === 'playlist.json'; // zkušební playlisty jedou bez serveru
+const showCount = n => {
+  const [b, s] = $('pocet').children; b.textContent = n ?? '–'; // bez serveru počet neznáme
+  s.textContent = (n === 1 ? 'posluchač' : n > 1 && n < 5 ? 'posluchači' : 'posluchačů') + ' právě teď';
+};
+function applyState(s) {
+  if (!s?.playlist?.length || !Number.isFinite(s.start) || server && s.v === server.v && s.start === server.start) return;
+  clearTimeout(stateTimer);
+  const go = () => { const txt = JSON.stringify(s.playlist); server = s; remember('stav', JSON.stringify(s)); if (txt !== plText || s.start !== anchor) applyPlaylist(txt, s.start); };
+  const wait = list.length ? Math.min(3000, s.od - now()) : 0; // přeskočit všichni ve stejnou chvíli
+  if (wait > 0) stateTimer = setTimeout(go, wait); else go();
+}
+async function loadState() {
+  if (!API || ws?.readyState === 1 && server) return;
+  try { const r = await get('api/stav', { cache: 'no-store' }, 5000); if (r.ok) applyState((await r.json()).stav); } catch {}
+}
+function tellServer() { if (ws?.readyState === 1) ws.send(joined ? 'hraju' : 'nehraju'); }
+function connect() {
+  clearTimeout(wsTimer);
+  if (!API || ws || !navigator.onLine) return;
+  const w = ws = new WebSocket(new URL('api/zive?v=' + (server?.v || 0), location.href).href.replace(/^http/, 'ws'));
+  const lost = () => {
+    if (ws !== w) return;
+    ws = null; showCount(null); w.close();
+    wsTimer = setTimeout(connect, wsWait * (0.5 + Math.random())); wsWait = Math.min(wsWait * 2, 45000); // ne všichni naráz
+  };
+  wsSeen = sec();
+  w.onopen = () => { wsSeen = sec(); if (joined) tellServer(); };
+  w.onmessage = e => {
+    wsSeen = sec(); wsWait = 2000;
+    if (e.data === 'pong') return;
+    try { const m = JSON.parse(e.data); if (m.stav) applyState(m.stav); if ('pocet' in m) showCount(m.pocet); } catch {}
+  };
+  w.onclose = w.onerror = lost;
+  w.lost = lost;
+}
+setInterval(() => { // spojení umí umřít potichu -> ověřovat
+  if (!ws) return;
+  if (sec() - wsSeen > 80000) ws.lost(); else if (ws.readyState === 1) ws.send('ping');
+}, 30000);
+
 async function start() {
+  if (API) { try { applyState(JSON.parse(localStorage.getItem('stav'))); } catch {} await loadState(); connect(); }
   for (let wait = 1000; !(await loadPlaylist()); wait = Math.min(wait * 2, 15000)) {
     if (!list.length) { // síť nejde -> zatím poslední známý playlist
       try { applyPlaylist(localStorage.getItem('playlist:' + PL_URL)); } catch { $('track').textContent = 'Čekám na připojení…'; }
@@ -376,10 +426,12 @@ async function start() {
 }
 start(); syncClock();
 setInterval(() => { if (list.length) tick(); }, 250);
-setInterval(loadPlaylist, 60000);
+setInterval(() => { loadState(); loadPlaylist(); }, 60000);
 setInterval(syncClock, 600000);
 setInterval(() => { // někdo přenastavil hodiny nebo se zařízení probudilo ze spánku
   const d = Date.now() - performance.now();
   if (Math.abs(d - clockDrift) > 300) { clockDrift = d; syncClock(); }
 }, 2000);
-addEventListener('online', () => { loadPlaylist(); syncClock(); });
+addEventListener('online', () => { loadState(); connect(); loadPlaylist(); syncClock(); });
+// Uložená kopie stránky, ať jde otevřít i při výpadku serveru.
+if ('serviceWorker' in navigator && API) navigator.serviceWorker.register('sw.js').catch(() => {});

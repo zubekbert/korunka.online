@@ -1,29 +1,18 @@
-const REPO = 'zubekbert/korunka.online', BRANCH = 'Vánoce';
-const API = `https://api.github.com/repos/${REPO}/contents/`;
 const $ = id => document.getElementById(id);
-let list = [], editing = -1, dirty = false;
+let list = [], pv = 0, editing = -1, dirty = false;
 const problems = new Map(); // písnička -> proč nejde přehrát
 
 const pisn = n => n + (n === 1 ? ' písnička' : n > 1 && n < 5 ? ' písničky' : ' písniček');
 const fmt = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const msg = (t, err) => { $('msg').textContent = t; $('msg').classList.toggle('err', !!err); };
 const busy = t => { $('msg').innerHTML = '<span class="spin"></span>'; $('msg').append(t); $('msg').classList.remove('err'); };
-const tok = () => { try { return localStorage.getItem('gh_token') || ''; } catch { return ''; } };
-const b64enc = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
-const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
 
-async function gh(path, opt = {}) {
-  const url = API + path.split('/').map(encodeURIComponent).join('/') + (opt.method ? '' : '?ref=' + encodeURIComponent(BRANCH));
-  const headers = { Accept: 'application/vnd.github+json' };
-  if (tok()) headers.Authorization = 'Bearer ' + tok();
-  const r = await fetch(url, { ...opt, headers, cache: 'no-store' });
+async function api(path, opt = {}) {
+  const r = await fetch('api/' + path, { ...opt, cache: 'no-store' }).catch(() => { throw new Error('Server neodpovídá. Zkontroluj internet.'); });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(r.status === 401 ? 'Token nefunguje – vytvoř nový.' : r.status === 403 || r.status === 404 && opt.method ? 'Token nemá právo zapisovat do korunka.online.' : (j.message || 'Chyba ' + r.status));
-  return j;
-}
-async function put(path, content, message) {
-  const sha = await gh(path).then(j => j.sha).catch(() => undefined);
-  return gh(path, { method: 'PUT', body: JSON.stringify({ message, content, branch: BRANCH, sha }) });
+  if (r.ok) return j;
+  if (r.status === 401 && path !== 'prihlasit') showLogin(true); // přihlášení vypršelo, rozdělaná práce zůstává
+  throw new Error(j.chyba || 'Chyba ' + r.status);
 }
 
 // ---------- seznam ----------
@@ -37,7 +26,7 @@ function render() {
     const li = document.createElement('li'), num = document.createElement('span'), th = document.createElement('div'), info = document.createElement('div'), small = document.createElement('small'), b = document.createElement('div');
     num.className = 'num'; num.textContent = i + 1;
     th.className = 'th';
-    if (t.typ === 'youtube') th.style.backgroundImage = `url(https://i.ytimg.com/vi/${t.id}/mqdefault.jpg)`; else th.textContent = '🎵';
+    if (t.typ === 'youtube') th.style.backgroundImage = `url(https://i.ytimg.com/vi/${t.id}/mqdefault.jpg)`; else th.textContent = 'MP3';
     info.className = 't'; info.textContent = t.nazev || 'Bez názvu';
     const timed = t.text && /\[\d+:\d+/.test(t.text);
     [[t.typ === 'youtube' ? 'YouTube' : 'MP3', ''], [fmt(t.delka || 0), ''], [t.text ? (timed ? '✓ text s časováním' : '✓ text') : 'bez textu', t.text ? 'ok' : ''], ...(problems.has(t) ? [['✕ nejde přehrát', 'bad']] : [])].forEach(([x, c]) => { const g = document.createElement('span'); g.className = 'tag ' + c; g.textContent = x; small.append(g); });
@@ -133,7 +122,6 @@ const audioLength = f => new Promise(res => { const a = new Audio(); a.preload =
 async function addFiles(files) {
   files = files.filter(f => /audio|mpeg|\.mp3$/i.test(f.type + f.name));
   if (!files.length) return msg('Vyber MP3 soubor.', true);
-  if (!tok()) return msg('Nejdřív nahoře vlož GitHub token.', true);
   for (const f of files) {
     try {
       if (f.size > 50e6) { msg(f.name + ' je moc velký (max 50 MB).', true); continue; }
@@ -141,8 +129,8 @@ async function addFiles(files) {
       if (!delka || !isFinite(delka)) { msg(f.name + ' nejde přehrát.', true); continue; }
       busy('Nahrávám ' + f.name + '…');
       const safe = f.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').toLowerCase();
-      const path = 'hudba/' + Date.now() + '-' + safe;
-      await put(path, b64enc(new Uint8Array(await f.arrayBuffer())), 'Přidána písnička ' + f.name);
+      const path = 'hudba/' + Date.now() + '-' + safe.slice(-100);
+      await api(path, { method: 'PUT', body: f });
       const t = { typ: 'mp3', soubor: path, nazev: f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '), interpret: '', delka: Math.round(delka * 1000) / 1000 };
       busy('Hledám text písničky…');
       const text = await findLyrics(t); if (text) t.text = text;
@@ -193,25 +181,52 @@ $('e-cancel').onclick = () => $('editor').classList.add('hidden');
 
 // ---------- uložení ----------
 $('save').onclick = async () => {
-  if (!tok()) { $('tokenbox').scrollIntoView({ behavior: 'smooth' }); return msg('Nejdřív nahoře vlož GitHub token.', true); }
   if (!list.length) return msg('Playlist nesmí být prázdný.', true);
   $('save').disabled = true; $('savestate').innerHTML = '<span class="spin"></span>Ukládám…';
+  const sent = JSON.stringify(list);
   try {
-    await put('playlist.json', b64enc(new TextEncoder().encode(JSON.stringify(list, null, 2) + '\n')), 'Úprava playlistu');
-    dirty = false; render(); $('savestate').textContent = '✓ Uloženo! Na webu se to projeví asi za 1–2 minuty.';
+    pv = (await api('playlist', { method: 'PUT', body: JSON.stringify({ pv, playlist: list }) })).pv;
+    dirty = JSON.stringify(list) !== sent; // co se změnilo během ukládání, uložené není
+    render(); if (!dirty) $('savestate').textContent = '✓ Uloženo, posluchači už mají nový playlist.';
+    now();
   } catch (e) { render(); $('savestate').textContent = '✕ Nepodařilo se uložit: ' + e.message; }
   $('save').disabled = false;
 };
 window.onbeforeunload = () => dirty ? true : undefined;
 
-$('savetoken').onclick = () => {
-  try { localStorage.setItem('gh_token', $('token').value.trim()); } catch {}
-  $('token').value = ''; if (!tok()) msg('Token se nepodařilo uložit.', true); showToken();
+// ---------- co hraje, přeskočení ----------
+async function now() {
+  try {
+    const t = await api('ted');
+    $('ted').textContent = t.nazev + (t.interpret ? ' – ' + t.interpret : '');
+    $('dalsi').textContent = `Zbývá ${fmt(t.zbyva)}, potom ${t.dalsi}`;
+    $('pocet').textContent = 'Posluchači: ' + t.pocet;
+    return true;
+  } catch (e) { $('dalsi').textContent = e.message; return false; }
+}
+$('preskocit').onclick = async () => {
+  $('preskocit').disabled = true;
+  try { await api('preskocit', { method: 'POST' }); await new Promise(r => setTimeout(r, 1500)); await now(); } catch (e) { $('dalsi').textContent = e.message; }
+  $('preskocit').disabled = false;
 };
-$('changetoken').onclick = () => { $('tokenform').hidden = false; $('tokenok').hidden = true; $('token').focus(); };
-function showToken() { const ok = !!tok(); $('tokenform').hidden = ok; $('tokenok').hidden = !ok; $('tokenbox').classList.toggle('done', ok); }
-showToken();
+setInterval(() => { if (!$('sprava').hidden && document.visibilityState === 'visible') now(); }, 10000);
 
-gh('playlist.json').then(j => { list = JSON.parse(b64dec(j.content)); render(); checkAll(); })
-  .catch(() => fetch('playlist.json', { cache: 'no-store' }).then(r => r.json()).then(p => { list = p; render(); checkAll(); }))
-  .catch(e => { $('list').innerHTML = '<li>Playlist se nepodařilo načíst.</li>'; });
+// ---------- přihlášení ----------
+let loaded = false;
+function showLogin(on) { $('loginbox').hidden = !on; $('sprava').hidden = on; if (on) $('heslo').focus(); }
+async function enter() {
+  if (!(await now())) { if ($('loginbox').hidden) showLogin(true); return false; }
+  showLogin(false);
+  if (loaded) return true;
+  try { const { stav } = await api('stav'); list = stav.playlist; pv = stav.pv; loaded = true; render(); checkAll(); }
+  catch (e) { $('list').innerHTML = '<li>Playlist se nepodařilo načíst. Zkus stránku načíst znovu.</li>'; $('save').disabled = true; }
+  return true;
+}
+$('loginbox').onsubmit = async e => {
+  e.preventDefault(); $('login').disabled = true; $('loginmsg').textContent = '';
+  try { await api('prihlasit', { method: 'POST', body: JSON.stringify({ heslo: $('heslo').value }) }); $('heslo').value = ''; if (!(await enter())) $('loginmsg').textContent = 'Přihlášení se neuložilo. Povol v prohlížeči cookies.'; }
+  catch (x) { $('loginmsg').textContent = x.message; $('loginmsg').classList.add('err'); }
+  $('login').disabled = false;
+};
+$('logout').onclick = async () => { if (dirty && !confirm('Máš neuložené změny. Opravdu odhlásit?')) return; dirty = false; await api('odhlasit', { method: 'POST' }).catch(() => {}); location.reload(); };
+enter();

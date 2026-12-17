@@ -1,0 +1,11 @@
+{
+  // Nastavení pro Cloudflare Workers (bezplatný tarif)
+  "name": "koledy-spolu",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  // Soubory stránky; co se na web nedává, je v .assetsignore
+  "assets": { "directory": "./", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "RADIO", "class_name": "Radio" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Radio"] }]
+}
