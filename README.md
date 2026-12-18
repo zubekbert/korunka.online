@@ -37,13 +37,22 @@ Zkoušení na počítači: do souboru `.dev.vars` napsat `ADMIN_PASSWORD=neco` a
 | `sw.js` | uložená kopie stránky pro případ výpadku serveru |
 | `wrangler.jsonc`, `.assetsignore` | nastavení Cloudflare a co se na web nedává |
 | `playlist.json` | výchozí a záložní playlist |
-| `assets/style.css`, `assets/decor.js`, `assets/fonts/` | vzhled, sníh, světýlka, vesnička a písma (Figtree, Grandstander, licence OFL) |
-| `assets/stromek.svg`, `assets/darek.svg` | kreslené obrázky |
-| `assets/icon-*.png`, `favicon.ico` | ikony ([Noto Emoji](https://github.com/googlefonts/noto-emoji), Apache 2.0) |
+| `assets/style.css`, `assets/decor.js`, `assets/fonts/` | vzhled, sníh, světýlka, vesnička a písma (Figtree, Grandstander, licence v `assets/fonts/OFL.txt`) |
+| `assets/stromek.svg` | stromeček u hrající písničky |
+| `assets/icon-*.png`, `favicon.ico` | ikony ([Noto Emoji](https://github.com/googlefonts/noto-emoji), licence v `assets/ikony-LICENSE.txt`) |
+| `_headers` | bezpečnostní hlavičky stránky |
 
 ## Jak funguje synchronizace
 
-- **Přesný čas:** hodiny zařízení se porovnají s časem, který posílá server. Z času se pak spočítá, co má právě hrát.
+- **Přesný čas:** stránka se několikrát zeptá serveru na čas (`/api/cas`, na milisekundy) a použije nejrychlejší odpověď. Zařízení se tak shodnou na pár milisekund. Bez serveru zbývá hlavička Date (jen celé vteřiny).
 - **Server posílá jen playlist a kdy začal.** Když vypadne, všichni hrají dál podle času. Nejde jen přeskakovat a není vidět počet posluchačů.
-- **Malá odchylka** se dorovná neslyšitelnou změnou rychlosti (v Safari a na iPhonu ne, tam každá změna rychlosti video zasekne), větší skokem. Stránka se učí, jak dlouho skok na daném zařízení trvá, a když se srovnat nedaří, zkouší to čím dál méně často, aby se video nesekalo.
+- **Malá odchylka** se dorovná neslyšitelnou změnou rychlosti (v Safari a na iPhonu ne, tam každá změna rychlosti video zasekne, takže se odchylka nad 0,1 s srovná krátkým skokem a počkáním, nejvýš třikrát za písničku), větší skokem. Stránka se učí, jak dlouho skok na daném zařízení trvá, a když se srovnat nedaří, zkouší to čím dál méně často, aby se video nesekalo.
 - **Pomalý internet:** začne se stahovat kousek, který teprve přijde, a pustí se přesně včas.
+
+## Soukromí a práva
+
+- Web sám nepoužívá měření návštěvnosti. Jeho jediné cookie je přihlášení do správy. V prohlížeči si pamatuje poslední playlist a nastavení přehrávání (localStorage).
+- Přehrávač YouTube si ukládá vlastní cookies. Návštěvník o tom dostane upozornění, které jde potvrdit.
+- Server si na 10 minut pamatuje IP adresy neúspěšných přihlášení (ochrana hesla).
+- Videa jsou jen vložená z YouTube, práva mají jejich autoři. Vybírej oficiální kanály. MP3 nahrávej jen takové, které smíš veřejně pouštět.
+- Texty písniček jsou z LRCLIB a jsou autorsky chráněné. U nekomerčního webu je to šedá zóna. Kdyby se ozval autor nebo OSA, texty smaž ve správě.

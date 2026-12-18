@@ -24,7 +24,26 @@ function get(url, opt, ms = 10000) {
 }
 
 // ---------- přesný čas ----------
-// Hodiny zařízení můžou jít špatně. Server posílá v hlavičce Date přesný čas, ale jen na celé vteřiny.
+// Hodiny zařízení můžou jít špatně, a i malý rozdíl mezi dvěma zařízeními je slyšet jako ozvěna.
+// Cloudflare posílá čas na milisekundy (api/cas). Ptáme se několikrát a bereme nejrychlejší odpověď:
+// chyba je nejvýš polovina doby, kterou dotaz putoval, obvykle pár milisekund.
+let clockErr = Infinity; // jak přesně čas známe (ms)
+async function syncPrecise() {
+  let best = null;
+  for (let k = 0; k < 7; k++) {
+    if (k) await sleep(120);
+    const p = performance.now(), a = Date.now();
+    const r = await get('api/cas', { cache: 'no-store' }, 3000);
+    const rtt = performance.now() - p, s = +(await r.text());
+    if (!r.ok || !(s > 1.7e12)) return false;
+    if (k && (!best || rtt < best.rtt)) best = { rtt, off: s - (a + rtt / 2) }; // první dotaz otevírá spojení, ten se nepočítá
+    if (best?.rtt < 25 && k > 2) break;
+  }
+  // Novější měření platí, jen když není o moc horší než to, co už víme (cesta po síti se mění).
+  if (best.rtt / 2 < clockErr * 2 + 15) { clockOffset = best.off; clockErr = best.rtt / 2; }
+  return true;
+}
+// Bez serveru zbývá hlavička Date, ta je ale jen na celé vteřiny.
 // Každý dotaz proto řekne jen rozmezí, kde odchylka leží; dotazy mířené na přelom vteřiny ho zúží.
 // Opravuje se jen tehdy, když hodiny zařízení do rozmezí prokazatelně nepatří.
 let clockOffset = 0, clockBusy = false, clockDrift = Date.now() - performance.now();
@@ -33,6 +52,7 @@ const now = () => Date.now() + clockOffset;
 async function syncClock() {
   if (clockBusy) return;
   clockBusy = true;
+  if (API) { try { if (await syncPrecise()) { clockBusy = false; return; } } catch {} }
   let lo = -Infinity, hi = Infinity, rtt = Infinity;
   const fix = () => { if (hi - lo <= 2500 && (clockOffset < lo || clockOffset > hi)) clockOffset = (lo + hi) / 2; };
   try {
@@ -106,7 +126,8 @@ function updateLyrics(t) {
 // Plynulost má přednost: každý skok je krátké zaseknutí. Aplikace se proto učí, jak dlouho skok a puštění
 // na tomhle zařízení trvá, a když se srovnat nedaří, zkouší to čím dál méně často.
 const ctl = { lead: 1, gap: 3000, seekAt: -1e9, pending: null, holding: 0, fresh: false, rate: 1, okSince: 0, stallAt: 0, stalls: [],
-  quick: 0.3, wake: 0.015, woke: 0, tries: 0, seen: [], rateAt: -1e9, rateBad: 0 };
+  quick: 0.3, wake: /Apple/.test(navigator.vendor) ? 0.12 : 0.015, woke: 0, // Safari se po pauze rozjíždí o ~0,13 s později (naměřeno)
+   tries: 0, seen: [], rateAt: -1e9, rateBad: 0, fine: 0 };
 const sec = () => performance.now();
 // Co se stránka o zařízení naučila, platí i příště: první start pak sedí napoprvé.
 let learned = {};
@@ -117,7 +138,7 @@ const learn = x => { Object.assign(learned, x); try { localStorage.setItem('zari
 function ctlStart(lead) { // právě se načítá nová skladba
   ctl.known = true;
   clearTimeout(ctl.holding);
-  Object.assign(ctl, { holding: 0, pending: { at: sec(), lead }, fresh: true, rate: 1, seekAt: sec(), stallAt: 0, okSince: 0, woke: 0, seen: [], rateAt: -1e9 });
+  Object.assign(ctl, { holding: 0, pending: { at: sec(), lead }, fresh: true, rate: 1, seekAt: sec(), stallAt: 0, okSince: 0, woke: 0, seen: [], rateAt: -1e9, fine: 0 });
 }
 // Než se rychlost připojení změří na první písničce, odhadne se z toho, jak dlouho se načítal přehrávač.
 const firstLead = () => { if (!ctl.known) { ctl.first = true; ctl.lead = Math.min(15, Math.max(1, Math.min(4, learned.first || 1), ytLoadTook / 2000)); } };
@@ -166,7 +187,7 @@ function follow(p, tr, t) {
   const d = ctl.fresh ? raw : [...ctl.seen].sort((x, y) => x - y)[ctl.seen.length >> 1], off = Math.abs(d);
   if (ctl.woke && n - ctl.woke > 1200 && ctl.seen.length > 4) { // o kolik se po podržení rozjelo pozdě (nebo brzy), až se to ustálí
     ctl.woke = 0;
-    if (off < 1.5) { ctl.wake = Math.min(2, Math.max(0, ctl.wake - d * 0.8)); learn({ wake: ctl.wake, quick: ctl.quick }); }
+    if (off < 1.5) { ctl.wake = Math.min(2, Math.max(0, ctl.wake - d * 0.4)); /* jen napůl, jinak přestřelí tam a zpátky */ learn({ wake: ctl.wake, quick: ctl.quick }); }
   }
   const noRate = p.noRate || ctl.rateBad > 1;
   const wait = 1200 * 2 ** Math.min(ctl.tries, 5); // 1. skok hned, další nejdřív za 2,4 / 4,8 / … / 38 s
@@ -184,6 +205,11 @@ function follow(p, tr, t) {
       if (n - ctl.seekAt > ctl.gap && left > ctl.lead + 3) { ctl.gap = Math.min(30000, ctl.gap * 1.5); return jump(p, t, ctl.lead, false); }
     }
     ctl.okSince = 0;
+  } else if (noRate && off > 0.15 && !ctl.woke && ctl.fine < 3 && ctl.seen.length > 4 && ctl.seen.every(x => x * d > 0.01) && n - ctl.seekAt > 6000 && left > 15 && p.buffered(t + ctl.quick + 0.5)) {
+    // Bez změn rychlosti (Safari) by malá odchylka zůstala celou písničku a je slyšet jako ozvěna.
+    // Skok kousek dopředu a přesné počkání ji srovná. Pauza musí trvat aspoň půl vteřiny, kratší Safari přeskočí.
+    // Nejvýš třikrát za písničku, ať se nesekne víckrát.
+    ctl.fine++; return jump(p, t, ctl.quick + 0.7, true);
   } else if (!ctl.okSince) ctl.okSince = n;
   else if (n - ctl.okSince > 20000) { ctl.gap = 3000; ctl.tries = 0; }
   ctl.fresh = false;
@@ -266,7 +292,8 @@ function makeYt() {
 }
 function loadVideo(tr, t) {
   firstLead();
-  const lead = t < 3 && ctl.lead < 1.5 ? Math.min(ctl.lead, 0.8) : ctl.lead;
+  // Safari neumí krátkou pauzu: video proto načíst o kus víc dopředu, ať na začátku vždy pořádně počká (ještě ztlumené).
+  const lead = (t < 3 && ctl.lead < 1.5 ? Math.min(ctl.lead, 0.8) : ctl.lead) + (ytPlayer.noRate ? 0.4 : 0);
   ytId = tr.id; ytPlayed = ytSynced = false; ytUnmutedAt = 0; ytStuckSince = 0; ytError = 0; ytLoadedAt = sec();
   ctlStart(lead); yt.mute(); yt.loadVideoById({ videoId: tr.id, startSeconds: Math.min(t + lead, tr.delka - 1) }); yt.setPlaybackRate(1);
 }
@@ -437,11 +464,14 @@ async function start() {
 start(); syncClock();
 setInterval(() => { if (list.length) tick(); }, 250);
 setInterval(() => { loadState(); loadPlaylist(); }, 60000);
-setInterval(syncClock, 600000);
+setInterval(syncClock, 300000);
 setInterval(() => { // někdo přenastavil hodiny nebo se zařízení probudilo ze spánku
   const d = Date.now() - performance.now();
-  if (Math.abs(d - clockDrift) > 300) { clockDrift = d; syncClock(); }
+  if (Math.abs(d - clockDrift) > 300) { clockDrift = d; clockErr = Infinity; syncClock(); }
 }, 2000);
 addEventListener('online', () => { loadState(); connect(); loadPlaylist(); syncClock(); });
 // Uložená kopie stránky, ať jde otevřít i při výpadku serveru.
 if ('serviceWorker' in navigator && API) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// Upozornění na cookies YouTube: ukáže se, dokud ho návštěvník nepotvrdí.
+try { if (!localStorage.getItem('cookies-ok')) { $('cookies').hidden = false; $('cookiesok').onclick = () => { $('cookies').hidden = true; localStorage.setItem('cookies-ok', '1'); }; } } catch {}

@@ -3,10 +3,9 @@
 <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-gift.png?v=7">
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%81%3C/text%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="assets/icon-gift-180.png?v=7">
-<link rel="stylesheet" href="assets/style.css?v=14"></head>
-<body><main class="shell"><header><a class="brand" href="./"><img src="assets/darek.svg" width="30" height="33" alt=""><span>Koledy <em>spolu</em></span></a><a class="admin-link" href="./">Zpět na poslech</a></header>
-<section class="admin"><h1>Správa <em>playlistu</em></h1>
-<p class="lead">Přidávej písničky z YouTube nebo vlastní MP3. Po uložení je hned uslyší všichni.</p>
+<link rel="stylesheet" href="assets/style.css?v=15"></head>
+<body class="prosta"><main class="shell uzka"><header class="titul"><a class="logo" href="./">Koledy <em>spolu</em></a><a class="admin-link" href="./">Zpět na poslech</a></header>
+<section class="admin"><p class="intro"><b>Správa playlistu.</b> Přidávej písničky z YouTube nebo vlastní MP3. Po uložení je hned uslyší všichni.</p>
 
 <form class="box" id="loginbox" hidden><h3>Přihlášení</h3>
 <label for="heslo">Heslo do správy</label>
@@ -23,6 +22,7 @@
 <div class="or">nebo</div>
 <label class="drop" id="drop"><input id="mp3" type="file" accept="audio/mpeg,audio/*" multiple><span id="droptext">Klepni sem nebo sem přetáhni MP3 z počítače či telefonu</span></label>
 <p class="sub">Text písničky se zkusí najít automaticky. Když se nenajde, vložíš ho přes ✎.</p>
+<p class="sub">Vybírej videa z oficiálních kanálů. MP3 nahrávej jen takovou, kterou smíš veřejně pouštět (vlastní nebo s volnou licencí).</p>
 <div class="msg" id="msg" role="status"></div></div>
 
 <div class="box hidden" id="editor"><h3>Upravit písničku</h3>
@@ -38,5 +38,6 @@
 
 <div class="savebar" id="savebar"><p id="savestate">Všechno je uložené.</p><button class="btn" id="save">Uložit playlist</button></div>
 <p class="sub" style="text-align:center;margin-top:22px"><button class="btn ghost" id="logout">Odhlásit</button></p></div>
-</section></main><div class="ythidden" id="ythidden"></div>
-<script src="assets/admin.js?v=14"></script><script src="assets/decor.js?v=14"></script></body></html>
+</section></main>
+<div class="cookies" id="cookies" hidden><p>Videa přehrává YouTube, který si v prohlížeči ukládá vlastní cookies. <a href="https://policies.google.com/technologies/cookies?hl=cs" target="_blank" rel="noopener">Víc o cookies Googlu</a></p><button id="cookiesok">Rozumím</button></div><div class="ythidden" id="ythidden"></div>
+<script src="assets/admin.js?v=15"></script></body></html>

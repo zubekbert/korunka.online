@@ -13,6 +13,8 @@ const MAX_MP3 = 50e6, PRIHLASENI_DNI = 30, SUSENKA = '__Host-sprava';
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    // Přesný čas na milisekundy (hodiny Cloudflare jdou podle atomových). Odpovídá nejbližší server, ne Radio.
+    if (url.pathname === '/api/cas') return new Response(String(Date.now()), { headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain' } });
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/hudba/'))
       return env.RADIO.get(env.RADIO.idFromName('hlavni'), { locationHint: 'eeur' }).fetch(req);
     return new Response('Nenalezeno', { status: 404 });

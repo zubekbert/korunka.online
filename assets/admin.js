@@ -230,3 +230,6 @@ $('loginbox').onsubmit = async e => {
 };
 $('logout').onclick = async () => { if (dirty && !confirm('Máš neuložené změny. Opravdu odhlásit?')) return; dirty = false; await api('odhlasit', { method: 'POST' }).catch(() => {}); location.reload(); };
 enter();
+
+// Upozornění na cookies YouTube: ukáže se, dokud ho návštěvník nepotvrdí.
+try { if (!localStorage.getItem('cookies-ok')) { $('cookies').hidden = false; $('cookiesok').onclick = () => { $('cookies').hidden = true; localStorage.setItem('cookies-ok', '1'); }; } } catch {}
