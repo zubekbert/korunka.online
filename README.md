@@ -37,6 +37,7 @@ Zkoušení na počítači: do souboru `.dev.vars` napsat `ADMIN_PASSWORD=neco` a
 | `sw.js` | uložená kopie stránky pro případ výpadku serveru |
 | `wrangler.jsonc`, `.assetsignore` | nastavení Cloudflare a co se na web nedává |
 | `playlist.json` | výchozí a záložní playlist |
+| `zaloha/playlist.json` | záloha playlistu, ve správě ji vrátí tlačítko „Vrátit zálohu playlistu“ (pak Uložit) |
 | `assets/style.css`, `assets/decor.js`, `assets/fonts/` | vzhled, sníh, světýlka, vesnička a písma (Figtree, Grandstander, licence v `assets/fonts/OFL.txt`) |
 | `assets/stromek.svg` | stromeček u hrající písničky |
 | `assets/icon-*.png`, `favicon.ico` | ikony ([Noto Emoji](https://github.com/googlefonts/noto-emoji), licence v `assets/ikony-LICENSE.txt`) |

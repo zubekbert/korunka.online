@@ -192,6 +192,12 @@ $('save').onclick = async () => {
   } catch (e) { render(); $('savestate').textContent = '✕ Nepodařilo se uložit: ' + e.message; }
   $('save').disabled = false;
 };
+// Záloha playlistu (zaloha/playlist.json): načte se do seznamu, uloží se až tlačítkem Uložit.
+$('zaloha').onclick = async () => {
+  if (!confirm('Nahradit celý playlist zálohou? Projeví se to až po „Uložit playlist“.')) return;
+  try { const r = await fetch('zaloha/playlist.json', { cache: 'no-store' }); if (!r.ok) throw 0; list = await r.json(); problems.clear(); changed(); checkAll(); window.scrollTo({ top: $('list').offsetTop - 80, behavior: 'smooth' }); }
+  catch { alert('Zálohu se nepodařilo načíst.'); }
+};
 window.onbeforeunload = () => dirty ? true : undefined;
 
 // ---------- co hraje, přeskočení ----------
