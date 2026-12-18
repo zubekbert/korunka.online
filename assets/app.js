@@ -280,15 +280,23 @@ function loadYtApi() {
 function makeYt() {
   if (yt) { try { yt.destroy(); } catch {} }
   if (!$('ytplayer')) { const d = document.createElement('div'); d.id = 'ytplayer'; $('video').prepend(d); }
-  ytReady = false; ytId = null; ytMadeAt = sec();
+  ytReady = false; ytId = null; capsOff = null; ytMadeAt = sec();
   yt = new YT.Player('ytplayer', {
-    playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, iv_load_policy: 3, fs: 0 },
+    playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, iv_load_policy: 3, fs: 0, cc_load_policy: 0 },
     events: {
       onReady: () => { ytReady = true; ytLoadTook = sec() - ytApiAt; yt.setVolume(100); if (joined) tick(); },
       onStateChange: () => { if (joined) tick(); },
       onError: e => { ytError = e.data; },
     },
   });
+}
+// Titulky vypnout: některá videa je zapínají sama. Čtyřikrát na video (hned a po 1, 3 a 10 s), protože YouTube je někdy načte později.
+let capsOff = null;
+function noCaptions() {
+  const id = yt.getVideoData?.()?.video_id, n = sec(); if (!id) return;
+  if (capsOff?.id !== id) capsOff = { id, k: 0, at: n };
+  if (capsOff.k > 3 || n - capsOff.at < [0, 1000, 3000, 10000][capsOff.k]) return;
+  capsOff.k++; try { yt.setOption('captions', 'track', {}); } catch {}
 }
 function loadVideo(tr, t) {
   firstLead();
@@ -301,6 +309,7 @@ function syncYt(tr, t) {
   const n = sec();
   if (!ytReady) { if (yt && navigator.onLine && n - ytMadeAt > 45000) makeYt(); return; } // přehrávač se nenačetl
   if (ytId !== tr.id) { ytRetries = 0; return loadVideo(tr, t); }
+  noCaptions();
   const st = ytState(), playing = st === YT.PlayerState.PLAYING, banned = [100, 101, 150].includes(ytError);
   if (playing) { ytPlayed = true; ytError = 0; }
   $('ytsound').hidden = !ytNeedsTap;
